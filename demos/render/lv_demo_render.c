@@ -444,47 +444,134 @@ static void image_recolored_3_cb(lv_obj_t * parent)
     image_core_cb(parent, true, 8);
 }
 
-static lv_obj_t * line_obj_create(lv_obj_t * parent, int32_t col, int32_t row, lv_point_precise_t p[])
+/*Lines: sub-pixel fans in every direction on the top, chart-like polylines on the bottom*/
+static uint32_t lcg_state;
+static int32_t lcg_next(int32_t range)
 {
-    lv_obj_t * obj = lv_line_create(parent);
-    lv_obj_remove_style_all(obj);
-    lv_line_set_points(obj, p, 2);
-    lv_obj_set_size(obj, DEF_WIDTH, DEF_HEIGHT);
-    lv_obj_set_style_line_color(obj, lv_color_hex3(0xff0), 0);
-    lv_obj_set_style_opa(obj, opa_saved, 0);
-    add_to_cell(obj, col, row);
+    lcg_state = lcg_state * 1103515245u + 12345u;
+    return (int32_t)((lcg_state >> 16) % (uint32_t)range);
+}
 
-    return obj;
+#if LV_USE_FLOAT
+static void line_point_set(lv_point_precise_t * p, float x, float y)
+{
+    p->x = x;
+    p->y = y;
+}
+#else
+static void line_point_set(lv_point_precise_t * p, int32_t x, int32_t y)
+{
+    p->x = x;
+    p->y = y;
+}
+#endif
+
+static void line_fan_draw_cb(lv_event_t * e)
+{
+    lv_obj_t * obj = lv_event_get_current_target(e);
+    lv_layer_t * layer = lv_event_get_layer(e);
+    int32_t idx = (int32_t)(lv_uintptr_t)lv_event_get_user_data(e);
+
+    /*Flat solid thin, flat solid thick, round dashed thin, round dashed thick*/
+    lv_draw_line_dsc_t dsc;
+    lv_draw_line_dsc_init(&dsc);
+    dsc.color = lv_color_black();
+    dsc.width = (idx & 1) ? 4 : 1;
+    dsc.opa = opa_saved;
+    if(idx >= 2) {
+        dsc.dash_width = 6;
+        dsc.dash_gap = 3;
+        dsc.round_start = 1;
+        dsc.round_end = 1;
+    }
+
+    lv_area_t coords;
+    lv_obj_get_coords(obj, &coords);
+    /*Off-center to have sub-pixel coordinates*/
+    lv_value_precise_t cx = coords.x1 + (lv_value_precise_t)59.3;
+    lv_value_precise_t cy = coords.y1 + (lv_value_precise_t)67.7;
+    int32_t a;
+    for(a = 0; a < 360; a += 8) {
+        lv_value_precise_t s = lv_trigo_sin(a + idx);
+        lv_value_precise_t c = lv_trigo_cos(a + idx);
+        line_point_set(&dsc.p1, cx + c * 18 / LV_TRIGO_SIN_MAX, cy + s * 18 / LV_TRIGO_SIN_MAX);
+        line_point_set(&dsc.p2, cx + c * 56 / LV_TRIGO_SIN_MAX, cy + s * 56 / LV_TRIGO_SIN_MAX);
+        lv_draw_line(layer, &dsc);
+    }
+}
+
+static void line_chart_draw_cb(lv_event_t * e)
+{
+    lv_obj_t * obj = lv_event_get_current_target(e);
+    lv_layer_t * layer = lv_event_get_layer(e);
+
+    lv_area_t coords;
+    lv_obj_get_coords(obj, &coords);
+    int32_t w = lv_area_get_width(&coords) - 10;
+    int32_t h = lv_area_get_height(&coords) - 10;
+
+    lv_draw_line_dsc_t dsc;
+    lv_draw_line_dsc_init(&dsc);
+    dsc.width = 1;
+    dsc.opa = opa_saved;
+
+    const uint32_t point_cnt = 25;
+    lcg_state = 1;
+    uint32_t s;
+    for(s = 0; s < 2; s++) {
+        if(s == 0) {
+            dsc.color = lv_color_hex(0xff0000);
+            dsc.round_start = 1;
+            dsc.round_end = 1;
+        }
+        else {
+            dsc.color = lv_color_hex(0x0000ff);
+            dsc.round_start = 0;
+            dsc.round_end = 0;
+            dsc.dash_width = 8;
+            dsc.dash_gap = 5;
+        }
+
+        int32_t v = 500;
+        lv_value_precise_t x_prev = 0;
+        lv_value_precise_t y_prev = 0;
+        uint32_t i;
+        for(i = 0; i < point_cnt; i++) {
+            v += lcg_next(401) - 200;
+            if(v < 0) v = 0;
+            if(v > 1000) v = 1000;
+            lv_value_precise_t x = coords.x1 + 5 + (lv_value_precise_t)i * w / (lv_value_precise_t)(point_cnt - 1);
+            lv_value_precise_t y = coords.y1 + 5 + (lv_value_precise_t)(1000 - v) * h / 1000;
+            if(i > 0) {
+                line_point_set(&dsc.p1, x_prev, y_prev);
+                line_point_set(&dsc.p2, x, y);
+                lv_draw_line(layer, &dsc);
+            }
+            x_prev = x;
+            y_prev = y;
+        }
+    }
 }
 
 static void line_cb(lv_obj_t * parent)
 {
-
-    static lv_point_precise_t points[][2] = {
-        {{5, DEF_HEIGHT / 2}, {DEF_WIDTH - 5, DEF_HEIGHT / 2}}, /* - */
-        {{5, DEF_HEIGHT / 2}, {DEF_WIDTH - 5, DEF_HEIGHT / 2 + 1}}, /* - */
-        {{5, DEF_HEIGHT / 2}, {DEF_WIDTH - 5, DEF_HEIGHT / 2 - 1}}, /* - */
-        {{DEF_WIDTH / 2, 5}, {DEF_WIDTH / 2, DEF_HEIGHT - 5}},  /* | */
-        {{DEF_WIDTH / 2, 5}, {DEF_WIDTH / 2 + 1, DEF_HEIGHT - 5}},  /* | */
-        {{DEF_WIDTH / 2, 5}, {DEF_WIDTH / 2 - 1, DEF_HEIGHT - 5}},  /* | */
-        {{5, 5}, {DEF_WIDTH - 5, DEF_HEIGHT - 5}},               /* \ */
-        {{DEF_WIDTH - 5, 5}, {5, DEF_HEIGHT - 5}},               /* / */
-    };
-
-    int32_t widths[] = {1, 3, 5, 10};
-
-    uint32_t r;
-    for(r = 0; r < 2; r++) {
-        uint32_t w;
-        for(w = 0; w < 4; w++) {
-            uint32_t i;
-            for(i = 0; i < COL_CNT; i++) {
-                lv_obj_t * obj = line_obj_create(parent, i, w + 4 * r, points[i]);
-                lv_obj_set_style_line_width(obj, widths[w], 0);
-                lv_obj_set_style_line_rounded(obj, r, 0);
-            }
-        }
+    lv_obj_set_layout(parent, LV_LAYOUT_NONE);
+    int32_t i;
+    for(i = 0; i < 4; i++) {
+        lv_obj_t * obj = lv_obj_create(parent);
+        lv_obj_remove_style_all(obj);
+        lv_obj_set_style_opa(obj, opa_saved, 0);
+        lv_obj_set_size(obj, 120, 136);
+        lv_obj_set_pos(obj, i * 120, 0);
+        lv_obj_add_event_cb(obj, line_fan_draw_cb, LV_EVENT_DRAW_MAIN, (void *)(lv_uintptr_t)i);
     }
+
+    lv_obj_t * chart = lv_obj_create(parent);
+    lv_obj_remove_style_all(chart);
+    lv_obj_set_style_opa(chart, opa_saved, 0);
+    lv_obj_set_size(chart, 480, 136);
+    lv_obj_set_pos(chart, 0, 136);
+    lv_obj_add_event_cb(chart, line_chart_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
 }
 
 static lv_obj_t * arc_obj_create(lv_obj_t * parent, int32_t col, int32_t row, int32_t w,
@@ -1114,47 +1201,6 @@ static void conical_gradient_cb(lv_obj_t * parent)
 
 #endif
 
-/*Lines: a chart with many short segments, round scales and sub-pixel lines in every direction*/
-static uint32_t lcg_state;
-static int32_t lcg_next(int32_t range)
-{
-    lcg_state = lcg_state * 1103515245u + 12345u;
-    return (int32_t)((lcg_state >> 16) % (uint32_t)range);
-}
-
-static void chart_cb(lv_obj_t * parent)
-{
-    lv_obj_set_layout(parent, LV_LAYOUT_NONE);
-    lcg_state = 1;
-
-    lv_obj_t * chart = lv_chart_create(parent);
-    lv_obj_remove_style_all(chart);
-    lv_obj_set_style_opa(chart, opa_saved, 0);
-    lv_obj_set_size(chart, 470, 262);
-    lv_obj_set_pos(chart, 5, 5);
-    lv_obj_set_style_line_width(chart, 2, LV_PART_ITEMS);
-    lv_obj_set_style_width(chart, 0, LV_PART_INDICATOR);
-    lv_obj_set_style_height(chart, 0, LV_PART_INDICATOR);
-    lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
-    lv_chart_set_div_line_count(chart, 0, 0);
-    lv_chart_set_point_count(chart, 120);
-    lv_chart_set_axis_range(chart, LV_CHART_AXIS_PRIMARY_Y, 0, 1000);
-
-    lv_color_t colors[] = {lv_color_hex(0xff0000), lv_color_hex(0x008000), lv_color_hex(0x0000ff), lv_color_hex(0x000000)};
-    uint32_t s;
-    for(s = 0; s < 4; s++) {
-        lv_chart_series_t * ser = lv_chart_add_series(chart, colors[s], LV_CHART_AXIS_PRIMARY_Y);
-        int32_t v = 500;
-        uint32_t i;
-        for(i = 0; i < 120; i++) {
-            v += lcg_next(201) - 100;
-            if(v < 0) v = 0;
-            if(v > 1000) v = 1000;
-            lv_chart_set_next_value(chart, ser, v);
-        }
-    }
-}
-
 static lv_obj_t * scale_obj_create(lv_obj_t * parent, int32_t x, int32_t y, int32_t size, uint32_t tick_cnt,
                                    int32_t minor_len, int32_t major_len, int32_t rotation)
 {
@@ -1190,67 +1236,6 @@ static void scale_cb(lv_obj_t * parent)
     scale_obj_create(parent, 376, 140, 100, 41, 4, 7, 45);
 }
 
-static void line_fan_draw_cb(lv_event_t * e)
-{
-    lv_obj_t * obj = lv_event_get_current_target(e);
-    lv_layer_t * layer = lv_event_get_layer(e);
-    int32_t idx = (int32_t)(lv_uintptr_t)lv_event_get_user_data(e);
-    static const int32_t widths[] = {1, 2, 3, 5, 1, 2, 3, 5};
-
-    lv_draw_line_dsc_t dsc;
-    lv_draw_line_dsc_init(&dsc);
-    dsc.color = lv_color_black();
-    dsc.width = widths[idx];
-    dsc.opa = opa_saved;
-    if(idx >= 4 && idx < 7) {
-        dsc.dash_width = 6;
-        dsc.dash_gap = 4;
-    }
-    if(idx == 7) {
-        dsc.round_start = 1;
-        dsc.round_end = 1;
-    }
-
-    lv_area_t coords;
-    lv_obj_get_coords(obj, &coords);
-    int32_t a;
-    for(a = 0; a < 360; a += 8) {
-        int32_t s = lv_trigo_sin(a + idx);
-        int32_t c = lv_trigo_cos(a + idx);
-#if LV_USE_FLOAT
-        /*Integer math in 1/256 px, so every platform renders the same; /256 is exact in float*/
-        int32_t cx = coords.x1 * 256 + 15181; /*+59.3 px*/
-        int32_t cy = coords.y1 * 256 + 17331; /*+67.7 px*/
-        dsc.p1.x = (float)(cx + c * 18 * 256 / 32767) / 256.0f;
-        dsc.p1.y = (float)(cy + s * 18 * 256 / 32767) / 256.0f;
-        dsc.p2.x = (float)(cx + c * 56 * 256 / 32767) / 256.0f;
-        dsc.p2.y = (float)(cy + s * 56 * 256 / 32767) / 256.0f;
-#else
-        int32_t cx = coords.x1 + 59;
-        int32_t cy = coords.y1 + 67;
-        dsc.p1.x = cx + ((c * 18) >> 15);
-        dsc.p1.y = cy + ((s * 18) >> 15);
-        dsc.p2.x = cx + ((c * 56) >> 15);
-        dsc.p2.y = cy + ((s * 56) >> 15);
-#endif
-        lv_draw_line(layer, &dsc);
-    }
-}
-
-static void line_fan_cb(lv_obj_t * parent)
-{
-    lv_obj_set_layout(parent, LV_LAYOUT_NONE);
-    int32_t i;
-    for(i = 0; i < 8; i++) {
-        lv_obj_t * obj = lv_obj_create(parent);
-        lv_obj_remove_style_all(obj);
-        lv_obj_set_style_opa(obj, opa_saved, 0);
-        lv_obj_set_size(obj, 120, 136);
-        lv_obj_set_pos(obj, (i % 4) * 120, (i / 4) * 136);
-        lv_obj_add_event_cb(obj, line_fan_draw_cb, LV_EVENT_DRAW_MAIN, (void *)(lv_uintptr_t)i);
-    }
-}
-
 /**********************
  *  STATIC VARIABLES
  **********************/
@@ -1278,9 +1263,7 @@ static scene_dsc_t scenes[] = {
     {.name = "radial_gradient",     .create_cb = radial_gradient_cb},
     {.name = "conical_gradient",    .create_cb = conical_gradient_cb},
 #endif
-    {.name = "chart",               .create_cb = chart_cb},
     {.name = "scale",               .create_cb = scale_cb},
-    {.name = "line_fan",            .create_cb = line_fan_cb},
 
     {.name = "", .create_cb = NULL}
 };
